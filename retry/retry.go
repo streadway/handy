@@ -47,6 +47,8 @@ type Transport struct {
 
 // RoundTrip delegates a RoundTrip, then determines via Retry whether to retry
 // and Delay for the wait time between attempts.
+// Requests with a non-empty body require GetBody to retry. Otherwise the
+// first response or transport error is returned without consuming it.
 func (t Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var (
 		retryer = t.Retry
@@ -73,7 +75,8 @@ func (t Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		retry, retryErr := retryer(attempt)
 
 		// Returns either the valid response or an error coming from the underlying Transport
-		if retry == Ignore {
+		hasBody := req.Body != nil && req.Body != http.NoBody
+		if retry == Ignore || (retry == Retry && hasBody && req.GetBody == nil) {
 			return resp, err
 		}
 
@@ -87,12 +90,18 @@ func (t Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, retryErr
 		}
 
-		// ... Retries (stay the loop)
-
 		// Delay next attempt
 		if t.Delay != nil {
 			t.Delay(attempt)
 		}
+
+		if hasBody {
+			body, err := req.GetBody()
+			if err != nil {
+				return nil, err
+			}
+			req = req.WithContext(req.Context())
+			req.Body = body
+		}
 	}
-	panic("unreachable")
 }
